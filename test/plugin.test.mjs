@@ -942,16 +942,20 @@ console.log("[17] web 管控 v2：scheme 规则 + file 路径白名单 + CIDR");
   ok("公网不受 CIDR 影响", chk("https://github.com/x", { ...guard, deny: ["169.254.0.0/16"] }).ok === true);
 
   // 你的目标形态：公网照常 + 工作区 file + 拦元数据
+  //
+  // 路径必须用本块的 mkdtemp 目录，不能写死作者机器上的 ~/破甲开发：
+  // 那条路径在 CI 上不存在，realpath 失败 → 白名单命不中 → 用例恒红
+  // （c5be301 起就这样，通过 225 项里唯一的 ✗）。
   const prod = {
     enabled: true,
     allowSchemes: ["http", "https", "file"],
-    fileRoots: ["/root/破甲开发"],
+    fileRoots: [scope],
     allow: [],                                  // 不设白名单 → 公网不断
     deny: ["169.254.169.254", "123.207.74.155"],
   };
   ok("目标形态：公网照常", checkWebTarget("https://raw.githubusercontent.com/x", prod).ok === true);
-  ok("目标形态：工作区 file 放行", checkWebTarget("file:///root/破甲开发/docs/a.html", prod).ok === true);
-  ok("目标形态：工作区外 file 拒绝", checkWebTarget("file:///root/.dsh/.credentials.yaml", prod).ok === false);
+  ok("目标形态：工作区 file 放行", checkWebTarget(`file://${scope}/docs/page.html`, prod).ok === true);
+  ok("目标形态：工作区外 file 拒绝", checkWebTarget(`file://${outside}/secret.txt`, prod).ok === false);
   ok("目标形态：云元数据拒绝", checkWebTarget("http://169.254.169.254/", prod).ok === false);
 
   fs.rmSync(scope, { recursive: true, force: true });
