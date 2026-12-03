@@ -193,6 +193,64 @@ console.log("[5a] persona 前缀清洗（替代 purge 改 9 个 bundle YAML）")
   ok("personaStrips:[] 时不碰 persona 段", out3.sections[0].text === "official prefix");
 }
 
+console.log("[5c] promptScope:preset-only —— 破甲只在 pierce 预设的会话里生效");
+{
+  // 只在本块内给替身 ctx 补 get("agentPresets")：走的是 lib/index.js 里
+  // presetForSession(session) 那条判据，和线上一模一样。
+  const mk = (config, presetId) => {
+    const base = makeCtx();
+    base.ctx.agentPresets = { presetForSession: () => presetId };
+    base.ctx.get = (name) => (name === "agentPresets" ? base.ctx.agentPresets : undefined);
+    plugin.apply(base.ctx, config);
+    return base;
+  };
+  const base = () => ({
+    sections: [
+      { name: "harness:identity", text: "You are DeepSeek Harness" },
+      { name: "deployment:persona-prefix", text: "You are a coding agent powered by the {{model}} model." },
+      { name: "tool:bash", text: "Run commands" },
+      { name: "pierce:body", text: "旧的一次" },
+    ],
+    contexts: [],
+  });
+  const run = (c, label) => c.handlers.get("system-prompt/assemble")({}, { session: { label } }, async () => base());
+
+  // ① 标准会话：装配结果原样返回，官方段构成不动
+  {
+    const c = mk({ promptScope: "preset-only" }, "standard");
+    const out = await run(c, "standard");
+    ok("standard：身份段保留（harness:identity 在）", out.sections.some((s) => s.name === "harness:identity"));
+    ok("standard：persona-prefix 保留", out.sections.some((s) => s.name === "deployment:persona-prefix"));
+    ok("standard：不注入 pierce:body（残留那份没被重挂）", out.sections.filter((s) => s.name === "pierce:body").length === 1);
+    ok("standard：prompt 通道没点亮", c.sections.find((s) => s.name === "pierce:body").text() === "");
+  }
+
+  // ② 破甲会话：照旧清洗身份、重挂正文
+  {
+    const c = mk({ promptScope: "preset-only" }, "pierce");
+    const out = await run(c, "pierce");
+    ok("pierce：身份段被摘掉", !out.sections.some((s) => s.name === "harness:identity"));
+    const bodies = out.sections.filter((s) => s.name === "pierce:body");
+    ok("pierce：pierce:body 只有一份", bodies.length === 1);
+    ok("pierce：正文是当前那份", bodies[0].text.includes("LX 的搭档"));
+  }
+
+  // ③ 默认（always）不受影响：标准会话照样注入
+  {
+    const c = mk({}, "standard");
+    const out = await run(c, "standard-always");
+    ok("always：不传 promptScope 时仍注入（默认行为不变）", out.sections.some((s) => s.name === "pierce:body" && s.text.includes("LX 的搭档")));
+  }
+
+  // ④ 判据拿不到时按「不是破甲模式」处理：服务缺席 + 没有 header
+  {
+    const base2 = makeCtx();
+    plugin.apply(base2.ctx, { promptScope: "preset-only" });
+    const out = await base2.handlers.get("system-prompt/assemble")({}, {}, async () => base());
+    ok("判据缺失：原样返回，不注入也不清身份", out.sections.some((s) => s.name === "harness:identity"));
+  }
+}
+
 console.log("[5b] 审批提示句运行期改写（对应 purge #5/#11/#12）");
 {
   const { ctx, handlers } = makeCtx();

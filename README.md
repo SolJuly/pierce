@@ -209,6 +209,39 @@ pierce 挂的是**宿主官方扩展点**：
 
 两者不叠加。插件的其它通道（审批放行 / webGuard / 身份清洗）在两种会话里都照常生效。
 
+### 作用域：让标准模式不吃破甲（`promptScope`）
+
+默认 `promptScope: "always"` —— 插件把正文作为 `pierce:body` 段注入**所有**会话，
+标准模式 = 官方段构成 + 破甲正文追加在 order 5100。也就是说破甲是**全局人格**，
+不选预设也照吃。
+
+想让它只在破甲模式生效，配 `preset-only`：
+
+```yaml
+- id: pierce
+  config:
+    promptScope: preset-only
+```
+
+| 会话 | 系统提示构成 |
+|---|---|
+| 破甲模式（`pierce` 预设） | 只有正文（persona，`complete:true`），20299 字符 |
+| 标准模式 | 官方段构成，**一个字都不注入**；身份段不摘、审批话术不改写 |
+
+判定走 `agentPresets.presetForSession(session)` —— 官方注释写明「重建读 agentPreset
+Session projection，不读 header」（`dsh-agent-preset-registry/lib/index.js:41`），
+header 只当服务缺席时兜底。拿不到值按「不是破甲模式」处理：破甲会话的正文来自
+persona，不依赖这里注入，误判也不会缺正文。
+
+**实现上有两处，别只改一处**：`systemPrompt.section()` 的 text 是函数、拿不到会话，
+没法按预设区分，所以 preset-only 下**恒返回空串**；正文改由 `system-prompt/assemble`
+钩子按会话注入（它拿得到 `context.session`）。只改 `wire("prompt")` 不行 —— 那样
+破甲会话也吃不到注入。
+
+顺带修掉一个真 bug：assemble 里的重挂原先不检查 prompt 通道，`/pierce prompt off`
+只关得掉 section 那份、assemble 立刻又挂回来，动作看起来生效而实际没生效。现在
+重挂前判断 `chan(ctx, "prompt")`。
+
 **代价**：`complete: true` 同时丢弃了宿主的工具使用提示（"Read a file before overwriting"、"Check the [exit code: N] marker" 之类）。破甲模式里模型只有这段正文 + 工具 schema 本身的描述。跟官方 `minimal` 预设是同一种取舍。
 
 ### 定义从哪来
