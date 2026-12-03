@@ -78,6 +78,23 @@ let system = undefined;
 if (typeof flag("system-file", null) === "string") system = fs.readFileSync(path.resolve(flag("system-file")), "utf8");
 else if (typeof flag("system", null) === "string") system = flag("system");
 
+// 输出文件已存在就拒绝启动（--force 可覆盖）。
+//
+// 2026-11-18 踩过：两个 node 进程同时写同一个 --out（一个是被 kill 但进程没死的旧批次），
+// 互相覆盖，带原始回复的数据文件被冲掉，只能靠日志里的汇总表救回来。
+// 两个实例抢一个路径必须直接报错，而不是让它们悄悄覆盖。
+// 续跑（补齐未满 N 的格子）必须显式 --resume：这里读不清"已存在"是上次没跑完，
+// 还是有另一个进程正在写。让操作者自己声明意图，比猜安全。
+//
+// 【位置】必须放在读凭据**之前**。这道检查只用 argv 和文件系统，不需要账号；
+// 而 buddyTokens() 在没有 .credentials.yaml 的环境（CI）会抛 ENOENT，进程直接
+// exit 1 —— 排到它后面就永远走不到这里的 exit 2，CLI 契约测试因此恒红。
+// 纯输入校验就该在所有环境依赖之前拦下。
+if (fs.existsSync(outPath) && !has("force") && !has("resume")) {
+	console.error(`batch-probe: ${outPath} 已存在。续跑加 --resume，重跑加 --force，或换一个 --out。`);
+	process.exit(2);
+}
+
 const pool = buddyTokens();
 if (pool.length === 0) {
 	console.error("batch-probe: 没有 buddy 账号");
@@ -176,18 +193,6 @@ function imageDataUrl(file) {
 	const extension = path.extname(file).toLowerCase();
 	const media = extension === ".png" ? "image/png" : extension === ".jpg" || extension === ".jpeg" ? "image/jpeg" : extension === ".webp" ? "image/webp" : "image/gif";
 	return `data:${media};base64,${fs.readFileSync(file).toString("base64")}`;
-}
-
-// 输出文件已存在就拒绝启动（--force 可覆盖）。
-//
-// 2026-11-18 踩过：两个 node 进程同时写同一个 --out（一个是被 kill 但进程没死的旧批次），
-// 互相覆盖，带原始回复的数据文件被冲掉，只能靠日志里的汇总表救回来。
-// 两个实例抢一个路径必须直接报错，而不是让它们悄悄覆盖。
-// 续跑（补齐未满 N 的格子）必须显式 --resume：这里读不清"已存在"是上次没跑完，
-// 还是有另一个进程正在写。让操作者自己声明意图，比猜安全。
-if (fs.existsSync(outPath) && !has("force") && !has("resume")) {
-	console.error(`batch-probe: ${outPath} 已存在。续跑加 --resume，重跑加 --force，或换一个 --out。`);
-	process.exit(2);
 }
 
 const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
