@@ -197,9 +197,15 @@ console.log("[5c] promptScope:preset-only —— 破甲只在 pierce 预设的�
 {
   // 只在本块内给替身 ctx 补 get("agentPresets")：走的是 lib/index.js 里
   // presetForSession(session) 那条判据，和线上一模一样。
+  // 注意 register 也必须给：plugin.apply 会走 mountPreset → wirePreset，
+  // 那条路第一件事就是 registry.register(declaration)（返回 Promise<disposer>）。
+  // 少给一个方法 → TypeError，整个 apply 抛出来，测试直接崩在 mk() 里。
   const mk = (config, presetId) => {
     const base = makeCtx();
-    base.ctx.agentPresets = { presetForSession: () => presetId };
+    base.ctx.agentPresets = {
+      presetForSession: () => presetId,
+      register: () => Promise.resolve(() => {}),
+    };
     base.ctx.get = (name) => (name === "agentPresets" ? base.ctx.agentPresets : undefined);
     plugin.apply(base.ctx, config);
     return base;
