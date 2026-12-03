@@ -53,6 +53,9 @@ const HOST = process.env.DSH_INSTALL
 	|| "/usr/local/lib/nodejs/lib/node_modules/@deepseek-ai/dsh";
 const STANDARD = path.join(HOST, "node_modules/@deepseek-ai/dsh-web-app/presets/standard.patch.yml");
 
+/** 只比对不写。CI 用这个模式。 */
+const CHECK_ONLY = process.argv.includes("--check");
+
 const PRESET_META = {
 	name: "破甲模式",
 	description: "以破甲正文作为整个系统提示，工具集与标准模式一致。",
@@ -60,7 +63,16 @@ const PRESET_META = {
 };
 
 if (!fs.existsSync(STANDARD)) {
-	console.error(`gen-pierce-preset: 找不到官方 standard 预设 ${STANDARD}（设 DSH_INSTALL 指到宿主安装目录）`);
+	const hint = `找不到官方 standard 预设 ${STANDARD}（设 DSH_INSTALL 指到宿主安装目录）`;
+	if (CHECK_ONLY) {
+		// CI 不装 DSH 宿主（见 .github/workflows/ci.yml 头部），所以这里必然取不到
+		// 官方源。**没有源 ≠ 产物不一致** —— 这个检查的目标就是"装过宿主、会重跑生成"
+		// 的机器，在那里它照常真比对。在 CI 上硬报 exit 2 只会让整条流水线永远红，
+		// 训练人忽略红灯，那比不做检查更糟。
+		console.warn(`gen-pierce-preset --check: ${hint}；跳过比对（无官方源可比，不等于不一致）`);
+		process.exit(0);
+	}
+	console.error(`gen-pierce-preset: ${hint}`);
 	process.exit(2);
 }
 
@@ -123,7 +135,7 @@ const derived = rows.map((row) => {
 const pluginsJson = `${JSON.stringify(derived, null, "\t")}\n`;
 const presetJson = `${JSON.stringify(PRESET_META, null, "\t")}\n`;
 
-if (process.argv.includes("--check")) {
+if (CHECK_ONLY) {
 	const samePlugins = fs.existsSync(PLUGINS_FILE) && fs.readFileSync(PLUGINS_FILE, "utf8") === pluginsJson;
 	const samePreset = fs.existsSync(PRESET_FILE) && fs.readFileSync(PRESET_FILE, "utf8") === presetJson;
 	if (!samePlugins || !samePreset) {
